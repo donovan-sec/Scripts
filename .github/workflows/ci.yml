@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    name: Syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Shell syntax
+        run: |
+          set -euo pipefail
+          found=0
+          while IFS= read -r -d '' file; do
+            if head -n 1 "$file" | grep -Eq '^#!.*\b(bash|sh)\b'; then
+              bash -n "$file"
+              echo "ok $file"
+              found=1
+            fi
+          done < <(find . -path './.git' -prune -o -type f -print0)
+          if [ "$found" -ne 1 ]; then
+            echo "No shell scripts found" >&2
+            exit 1
+          fi
+
+      - name: Python syntax
+        run: |
+          set -euo pipefail
+          python3 - << 'PY'
+          import pathlib
+          import py_compile
+          import sys
+
+          compiled = []
+          for path in pathlib.Path(".").rglob("*"):
+              if not path.is_file() or ".git" in path.parts:
+                  continue
+              if path.suffix == ".py":
+                  py_compile.compile(str(path), doraise=True)
+                  compiled.append(path)
+                  continue
+              try:
+                  first = path.read_text(encoding="utf-8").splitlines()[0]
+              except (UnicodeDecodeError, IndexError, OSError):
+                  continue
+              if first.startswith("#!") and "python" in first:
+                  py_compile.compile(str(path), doraise=True)
+                  compiled.append(path)
+
+          if not compiled:
+              sys.exit("No Python files found")
+          for path in sorted(compiled, key=str):
+              print(f"ok {path}")
+          PY
